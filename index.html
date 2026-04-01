@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>CodeLens — AI Code Analyzer</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600;700&family=Syne:wght@400;600;800&display=swap" rel="stylesheet"/>
+<style>
+  :root {
+    --bg:       #0a0c10;
+    --surface:  #0f1218;
+    --panel:    #141820;
+    --border:   #1e2530;
+    --accent:   #00d4aa;
+    --accent2:  #7b61ff;
+    --warn:     #ff6b6b;
+    --text:     #cdd6f4;
+    --muted:    #585b70;
+    --success:  #a6e3a1;
+    --mono:     'JetBrains Mono', monospace;
+    --sans:     'Syne', sans-serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--mono);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ── Animated grid bg ── */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(var(--border) 1px, transparent 1px),
+      linear-gradient(90deg, var(--border) 1px, transparent 1px);
+    background-size: 40px 40px;
+    opacity: .35;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* ── Header ── */
+  header {
+    position: relative;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 40px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(10,12,16,.85);
+    backdrop-filter: blur(12px);
+  }
+  .logo {
+    font-family: var(--sans);
+    font-weight: 800;
+    font-size: 1.35rem;
+    letter-spacing: -.02em;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .logo-dot {
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 12px var(--accent);
+    animation: pulse 2s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%,100% { box-shadow: 0 0 8px var(--accent); }
+    50%      { box-shadow: 0 0 20px var(--accent), 0 0 40px var(--accent); }
+  }
+  .badge {
+    font-size: .65rem;
+    font-family: var(--mono);
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 4px;
+    background: rgba(0,212,170,.12);
+    color: var(--accent);
+    border: 1px solid rgba(0,212,170,.3);
+    letter-spacing: .06em;
+    text-transform: uppercase;
+  }
+
+  /* ── Main layout ── */
+  main {
+    position: relative;
+    z-index: 5;
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 36px 40px 60px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto auto;
+    gap: 24px;
+  }
+
+  /* ── Upload zone (full width) ── */
+  .upload-zone {
+    grid-column: 1 / -1;
+  }
+
+  /* ── Panel base ── */
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .panel-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+    font-size: .72rem;
+    font-weight: 600;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .panel-header .dot { width:8px; height:8px; border-radius:50%; }
+  .dot-r { background:#ff5f57; }
+  .dot-y { background:#febc2e; }
+  .dot-g { background:#28c840; }
+
+  /* ── Drop target ── */
+  #drop-area {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 44px 24px;
+    border: 2px dashed var(--border);
+    border-radius: 10px;
+    margin: 20px;
+    cursor: pointer;
+    transition: border-color .2s, background .2s;
+    text-align: center;
+  }
+  #drop-area:hover, #drop-area.dragover {
+    border-color: var(--accent);
+    background: rgba(0,212,170,.05);
+  }
+  .drop-icon {
+    font-size: 2.4rem;
+    filter: grayscale(1);
+    transition: filter .2s;
+  }
+  #drop-area:hover .drop-icon { filter: none; }
+  .drop-title {
+    font-family: var(--sans);
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .drop-sub {
+    font-size: .72rem;
+    color: var(--muted);
+  }
+  #file-input { display: none; }
+  #file-name {
+    font-size: .75rem;
+    color: var(--accent);
+    padding: 0 20px 6px;
+    min-height: 22px;
+  }
+
+  /* ── Run button ── */
+  .run-row {
+    padding: 0 20px 20px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  #run-btn {
+    font-family: var(--mono);
+    font-size: .82rem;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    padding: 11px 32px;
+    border: none;
+    border-radius: 7px;
+    background: linear-gradient(135deg, var(--accent) 0%, #00b894 100%);
+    color: #0a0c10;
+    cursor: pointer;
+    transition: transform .15s, box-shadow .15s, opacity .15s;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  #run-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 24px rgba(0,212,170,.35);
+  }
+  #run-btn:active:not(:disabled) { transform: translateY(0); }
+  #run-btn:disabled { opacity: .45; cursor: not-allowed; }
+  #run-btn .spinner {
+    width: 14px; height: 14px;
+    border: 2px solid rgba(0,0,0,.25);
+    border-top-color: #0a0c10;
+    border-radius: 50%;
+    animation: spin .7s linear infinite;
+    display: none;
+  }
+  #run-btn.loading .spinner { display: block; }
+  #run-btn.loading .btn-text { opacity: .7; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .status-chip {
+    font-size: .72rem;
+    padding: 5px 12px;
+    border-radius: 20px;
+    display: none;
+    align-items: center;
+    gap: 6px;
+  }
+  .status-chip.visible { display: flex; }
+  .status-chip.success { background: rgba(166,227,161,.12); color: var(--success); border: 1px solid rgba(166,227,161,.3); }
+  .status-chip.error   { background: rgba(255,107,107,.12); color: var(--warn);    border: 1px solid rgba(255,107,107,.3); }
+
+  /* ── Terminal output ── */
+  #output-panel { height: 420px; }
+  #output-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 18px 20px;
+    font-size: .78rem;
+    line-height: 1.75;
+    color: #8fa0b8;
+  }
+  #output-body::-webkit-scrollbar { width:5px; }
+  #output-body::-webkit-scrollbar-track { background: transparent; }
+  #output-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+  .out-line { display: block; white-space: pre-wrap; word-break: break-all; }
+  .out-line.section   { color: var(--accent); font-weight: 600; margin-top: 10px; }
+  .out-line.kv-key    { color: #89b4fa; }
+  .out-line.kv-val    { color: var(--text); }
+  .out-line.err-line  { color: var(--warn); }
+  .out-line.ok-line   { color: var(--success); }
+  .out-line.json-key  { color: #cba6f7; }
+  .out-line.json-val  { color: #f9e2af; }
+  .out-line.dim       { color: var(--muted); }
+
+  .placeholder-msg {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    gap: 10px;
+    color: var(--muted);
+    font-size: .78rem;
+    text-align: center;
+  }
+  .placeholder-msg .big { font-size: 2rem; }
+
+  /* ── Tree panel ── */
+  #tree-panel { height: 420px; }
+  #tree-body {
+    flex: 1;
+    overflow: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  #tree-body img {
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: 6px;
+    object-fit: contain;
+  }
+
+  /* ── Metrics bar (full width) ── */
+  #metrics-bar {
+    grid-column: 1 / -1;
+    display: none;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 14px;
+  }
+  #metrics-bar.visible { display: grid; }
+  .metric-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    transition: border-color .2s;
+  }
+  .metric-card:hover { border-color: var(--accent); }
+  .metric-label {
+    font-size: .62rem;
+    font-weight: 600;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .metric-value {
+    font-family: var(--sans);
+    font-size: 1.6rem;
+    font-weight: 800;
+    color: var(--accent);
+    line-height: 1;
+  }
+  .metric-sub {
+    font-size: .65rem;
+    color: var(--muted);
+  }
+
+  /* ── Responsive ── */
+  @media (max-width: 860px) {
+    main { grid-template-columns: 1fr; padding: 24px 20px; }
+    #metrics-bar { grid-template-columns: repeat(3,1fr); }
+    #output-panel, #tree-panel { height: 340px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-dot"></div>
+    CodeLens
+  </div>
+  <span class="badge">Compiler Design</span>
+</header>
+
+<main>
+
+  <!-- ── Upload zone ── -->
+  <div class="upload-zone panel">
+    <div class="panel-header">
+      <span class="dot dot-r"></span>
+      <span class="dot dot-y"></span>
+      <span class="dot dot-g"></span>
+      <span style="margin-left:4px">Source File</span>
+    </div>
+
+    <div id="drop-area" onclick="document.getElementById('file-input').click()">
+      <div class="drop-icon">📄</div>
+      <div class="drop-title">Drop your .c file here</div>
+      <div class="drop-sub">or click to browse &nbsp;·&nbsp; accepts <strong style="color:var(--text)">.c</strong> files only</div>
+      <input type="file" id="file-input" accept=".c" />
+    </div>
+
+    <div id="file-name"></div>
+
+    <div class="run-row">
+      <button id="run-btn" disabled>
+        <span class="spinner"></span>
+        <span class="btn-text">▶ &nbsp;Run Analysis</span>
+      </button>
+      <span id="status-chip" class="status-chip"></span>
+    </div>
+  </div>
+
+  <!-- ── Metrics bar (hidden until results arrive) ── -->
+  <div id="metrics-bar">
+    <div class="metric-card"><div class="metric-label">Functions</div>   <div class="metric-value" id="m-functions">—</div>   <div class="metric-sub">defined</div></div>
+    <div class="metric-card"><div class="metric-label">Loops</div>        <div class="metric-value" id="m-loops">—</div>        <div class="metric-sub">total</div></div>
+    <div class="metric-card"><div class="metric-label">Conditionals</div> <div class="metric-value" id="m-conds">—</div>        <div class="metric-sub">branches</div></div>
+    <div class="metric-card"><div class="metric-label">Variables</div>    <div class="metric-value" id="m-vars">—</div>         <div class="metric-sub">declared</div></div>
+    <div class="metric-card"><div class="metric-label">Cyclomatic</div>   <div class="metric-value" id="m-cyclo">—</div>        <div class="metric-sub">complexity</div></div>
+    <div class="metric-card"><div class="metric-label">Lines</div>        <div class="metric-value" id="m-lines">—</div>        <div class="metric-sub">of code</div></div>
+  </div>
+
+  <!-- ── Terminal output ── -->
+  <div id="output-panel" class="panel">
+    <div class="panel-header">
+      <span class="dot dot-r"></span>
+      <span class="dot dot-y"></span>
+      <span class="dot dot-g"></span>
+      <span style="margin-left:4px">Analysis Output</span>
+    </div>
+    <div id="output-body">
+      <div class="placeholder-msg">
+        <span class="big">⌨</span>
+        Upload a <strong style="color:var(--text)">.c</strong> file and click Run Analysis
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Parse tree ── -->
+  <div id="tree-panel" class="panel">
+    <div class="panel-header">
+      <span class="dot dot-r"></span>
+      <span class="dot dot-y"></span>
+      <span class="dot dot-g"></span>
+      <span style="margin-left:4px">Parse Tree / CFG</span>
+    </div>
+    <div id="tree-body">
+      <div class="placeholder-msg">
+        <span class="big">🌳</span>
+        Parse tree will appear here
+      </div>
+    </div>
+  </div>
+
+</main>
+
+<script>
+// ─────────────────────────────────────────────────
+//  State
+// ─────────────────────────────────────────────────
+let selectedFile = null;
+
+const dropArea   = document.getElementById('drop-area');
+const fileInput  = document.getElementById('file-input');
+const fileNameEl = document.getElementById('file-name');
+const runBtn     = document.getElementById('run-btn');
+const statusChip = document.getElementById('status-chip');
+const outputBody = document.getElementById('output-body');
+const treeBody   = document.getElementById('tree-body');
+const metricsBar = document.getElementById('metrics-bar');
+
+// ─────────────────────────────────────────────────
+//  File handling
+// ─────────────────────────────────────────────────
+fileInput.addEventListener('change', e => handleFile(e.target.files[0]));
+
+dropArea.addEventListener('dragover', e => { e.preventDefault(); dropArea.classList.add('dragover'); });
+dropArea.addEventListener('dragleave', ()  => dropArea.classList.remove('dragover'));
+dropArea.addEventListener('drop', e => {
+  e.preventDefault();
+  dropArea.classList.remove('dragover');
+  const f = e.dataTransfer.files[0];
+  if (f) handleFile(f);
+});
+
+function handleFile(file) {
+  if (!file) return;
+  if (!file.name.endsWith('.c')) {
+    showStatus('Only .c files are supported', 'error');
+    return;
+  }
+  selectedFile = file;
+  fileNameEl.textContent = `Selected: ${file.name}  (${(file.size / 1024).toFixed(1)} KB)`;
+  runBtn.disabled = false;
+  clearStatus();
+}
+
+// ─────────────────────────────────────────────────
+//  Run analysis
+// ─────────────────────────────────────────────────
+runBtn.addEventListener('click', async () => {
+  if (!selectedFile) return;
+
+  // --- UI: loading state ---
+  runBtn.disabled = true;
+  runBtn.classList.add('loading');
+  runBtn.querySelector('.btn-text').textContent = 'Analyzing…';
+  clearStatus();
+  setOutputPlaceholder('⏳', 'Running pipeline…');
+  setTreePlaceholder('⏳', 'Building parse tree…');
+  metricsBar.classList.remove('visible');
+
+  const formData = new FormData();
+  formData.append('file', selectedFile);
+
+  try {
+    // ── POST to your Flask/FastAPI backend ──
+    // Change the URL below to match your server address, e.g. http://127.0.0.1:5000/analyze
+    const res = await fetch('http://127.0.0.1:5000/analyze', {
+      method: 'POST',
+      body: formData
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(errText || `Server returned ${res.status}`);
+    }
+
+    const data = await res.json();
+    // Expected shape:
+    // {
+    //   compiled: bool,
+    //   output: string,          // raw stdout from main.py
+    //   features: { ... },       // JSON features dict
+    //   tree_image: "base64...", // optional, base64 PNG
+    //   error: string            // optional
+    // }
+
+    renderOutput(data);
+    renderTree(data);
+    renderMetrics(data.features);
+
+    if (data.compiled) {
+      showStatus('Compilation & analysis succeeded', 'success');
+    } else {
+      showStatus('Compilation failed — see output', 'error');
+    }
+
+  } catch (err) {
+    renderError(err.message);
+    showStatus('Request failed — is the server running?', 'error');
+  } finally {
+    runBtn.disabled = false;
+    runBtn.classList.remove('loading');
+    runBtn.querySelector('.btn-text').textContent = '▶  Run Analysis';
+  }
+});
+
+// ─────────────────────────────────────────────────
+//  Renderers
+// ─────────────────────────────────────────────────
+function renderOutput(data) {
+  const lines = (data.output || '').split('\n');
+  outputBody.innerHTML = '';
+
+  lines.forEach(raw => {
+    const span = document.createElement('span');
+    span.className = 'out-line';
+    const line = raw.trim();
+
+    if (line === '') {
+      span.innerHTML = '&nbsp;';
+    } else if (line.startsWith('Compilation:')) {
+      span.classList.add(line.includes('SUCCESS') ? 'ok-line' : 'err-line');
+      span.textContent = line;
+    } else if (line === 'Code Metrics:' || line === 'CFG Metrics:' || line === 'JSON Features:') {
+      span.classList.add('section');
+      span.textContent = '──── ' + line + ' ────';
+    } else if (line.startsWith('Compiler errors:')) {
+      span.classList.add('err-line');
+      span.textContent = line;
+    } else if (line.match(/^[\w\s]+:\s+[\d.]+$/)) {
+      // "Functions: 3" style
+      const [key, val] = line.split(/:\s+/);
+      span.innerHTML = `<span class="kv-key">${key}:</span>  <span class="kv-val">${val}</span>`;
+    } else if (line.startsWith('"') || line.startsWith('}') || line.startsWith('{')) {
+      span.classList.add('json-key');
+      span.textContent = line;
+    } else {
+      span.classList.add('dim');
+      span.textContent = line;
+    }
+
+    outputBody.appendChild(span);
+  });
+}
+
+function renderTree(data) {
+  if (data.tree_image) {
+    treeBody.innerHTML = `<img src="data:image/png;base64,${data.tree_image}" alt="Parse Tree" />`;
+  } else if (data.tree_url) {
+    treeBody.innerHTML = `<img src="${data.tree_url}" alt="Parse Tree" />`;
+  } else {
+    setTreePlaceholder('🌳', 'No tree image returned by server.\nEnsure your backend sends tree_image or tree_url.');
+  }
+}
+
+function renderMetrics(features) {
+  if (!features) return;
+  metricsBar.classList.add('visible');
+  setText('m-functions', features.functions       ?? '—');
+  setText('m-loops',     features.loops           ?? '—');
+  setText('m-conds',     features.conditionals     ?? '—');
+  setText('m-vars',      features.variables        ?? '—');
+  setText('m-cyclo',     features.cyclomatic_complexity ?? '—');
+  setText('m-lines',     features.lines_of_code    ?? '—');
+}
+
+function renderError(msg) {
+  outputBody.innerHTML = '';
+  const span = document.createElement('span');
+  span.className = 'out-line err-line';
+  span.textContent = '✖  ' + msg;
+  outputBody.appendChild(span);
+}
+
+// ─────────────────────────────────────────────────
+//  Helpers
+// ─────────────────────────────────────────────────
+function showStatus(msg, type) {
+  statusChip.textContent = (type === 'success' ? '✓ ' : '✖ ') + msg;
+  statusChip.className = `status-chip visible ${type}`;
+}
+function clearStatus() {
+  statusChip.className = 'status-chip';
+}
+function setOutputPlaceholder(icon, msg) {
+  outputBody.innerHTML = `<div class="placeholder-msg"><span class="big">${icon}</span>${msg}</div>`;
+}
+function setTreePlaceholder(icon, msg) {
+  treeBody.innerHTML = `<div class="placeholder-msg"><span class="big">${icon}</span>${msg}</div>`;
+}
+function setText(id, val) {
+  document.getElementById(id).textContent = val;
+}
+</script>
+</body>
+</html>
